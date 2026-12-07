@@ -1,74 +1,92 @@
 # Lightweight NuGet and Symbol Server
 
-This repository publishes a local
-[BaGetter](https://github.com/bagetter/BaGetter) checkout as a private NuGet
-and symbol server. It uses PostgreSQL for metadata and the local filesystem for
-package storage.
+Private NuGet and symbol server: a BaGetter checkout with PostgreSQL metadata and filesystem package storage.
 
-## Requirements
+## What it does
 
-- .NET 9 SDK/runtime
+- `make publish` builds the [BaGetter](https://github.com/bagetter/BaGetter) submodule into `bin/`.
+- PostgreSQL holds the package metadata. The `data/` directory holds the package files.
+- The server reads packages that it does not have from nuget.org and caches them.
+- The root `appsettings.json` is the only configuration file. Each publish copies it into `bin/`.
+
+## Install
+
+Requirements:
+
+- .NET 9 SDK
 - GNU Make
 - PostgreSQL
 
-## Project Layout
+Clone the repository with its submodule:
 
-- `BaGetter/` - BaGetter source checkout.
-- `appsettings.json` - server configuration copied into `bin/` on publish.
-- `migrations/setup.sql` - PostgreSQL user and database bootstrap script.
-- `data/` - local package storage.
-- `bin/` - generated publish output.
+```sh
+git clone --recurse-submodules https://github.com/abnertu/nuget-server.git
+cd nuget-server
+```
 
-## Configuration
-
-The default configuration in `appsettings.json` uses:
-
-- URL: `http://localhost:8080`
-- Database: PostgreSQL database `nuget`, user `bagetter`
-- Package storage: `../data` relative to `bin/`
-
-Edit `appsettings.json` before publishing to change the port, database, API key,
-or storage path.
-
-### How to add this source
-
-Windows:
-
-1. edit `$HOME/AppData/Roaming/NuGet/NuGet.Config`
-
-1. add the following package source:
-
-    ```xml
-    <packageSources>
-        <add key="nuget.wke" value="http://<URL>:8080/v3/index.json" allowInsecureConnections="True" />
-    </packageSources>
-    ```
-
-## Database Setup
-
-Create the local PostgreSQL user and database:
+Create the PostgreSQL user and database:
 
 ```sh
 psql -U postgres -h localhost -p 5432 -f ./migrations/setup.sql
 ```
 
-BaGetter applies its application migrations when the server starts.
+The script and `appsettings.json` hold the same development password.
+Change the password in both files before you use the server outside a local machine.
 
-## Commands
+## Usage
+
+Publish BaGetter, then start the server:
 
 ```sh
-make publish  # publish BaGetter into bin/
-make prun     # publish, then run the server
-make run      # run the published server from bin/
-make clean    # remove generated output
+make prun
 ```
 
-The server listens on `http://localhost:8080` by default.
+BaGetter applies its database migrations when the server starts.
+The server listens on `http://localhost:8080`.
 
-## Restore Existing Packages
+| Command | Action |
+| --- | --- |
+| `make publish` | Publish BaGetter into `bin/` and copy `appsettings.json` |
+| `make prun` | Publish, then run the server |
+| `make run` | Run the published server from `bin/` |
+| `make clean` | Remove the build output and `bin/` |
 
-After the server is running, push existing packages from `data/packages` back
-into the package index:
+Push a package:
+
+```sh
+dotnet nuget push package.1.0.0.nupkg --source http://localhost:8080/v3/index.json
+```
+
+## Configuration
+
+Edit `appsettings.json`, then run `make publish` again.
+
+| Setting | Default | Purpose |
+| --- | --- | --- |
+| `Kestrel:Endpoints:Http:Url` | `http://localhost:8080` | Listen address |
+| `Database:ConnectionString` | Database `nuget`, user `bagetter`, on `localhost:5432` | PostgreSQL connection |
+| `Storage:Path` | `../data`, relative to `bin/` | Package storage |
+| `ApiKey` | Empty | Key that a client must send to push a package |
+| `Mirror:PackageSource` | `https://api.nuget.org/v3/index.json` | Upstream source for packages that the server does not have |
+| `HealthCheck:Path` | `/health` | Health endpoint |
+
+With an empty `ApiKey`, each client that can connect can push packages.
+Set `ApiKey` before you open the server to other machines.
+
+## Add the source to a client
+
+On Windows, add the source to `$HOME/AppData/Roaming/NuGet/NuGet.Config`.
+Replace `<host>` with the server address:
+
+```xml
+<packageSources>
+    <add key="private" value="http://<host>:8080/v3/index.json" allowInsecureConnections="True" />
+</packageSources>
+```
+
+## Restore existing packages
+
+When the server runs, push the packages under `data/packages` into the package index again:
 
 ```sh
 dotnet nuget push "data/packages/**/*.nupkg" \
@@ -76,14 +94,13 @@ dotnet nuget push "data/packages/**/*.nupkg" \
   --skip-duplicate
 ```
 
-## Register as Windows Service
+## Register as a Windows service
 
-1. install [servy][]
+1. Install [Servy](https://github.com/aelassas/servy):
 
-    ```bash
-    winget install servy
+    ```sh
+    winget install aelassas.Servy
     ```
 
-2. open servy gui and setup fields
-
-[servy]: https://github.com/aelassas/servy
+2. Open the Servy GUI.
+3. Create a service that runs `dotnet BaGetter.dll` with `bin/` as its working directory.
